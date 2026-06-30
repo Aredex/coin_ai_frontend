@@ -2,6 +2,7 @@ import { Outlet } from 'react-router-dom'
 import MobileContainer from '@/components/layout/MobileContainer'
 import BottomNav from '@/components/layout/BottomNav'
 import OfflineBanner from '@/components/layout/OfflineBanner'
+import AIChatFAB from '@/features/ai-chat-fab/AIChatFAB'
 
 export default function AppShell() {
   return (
@@ -14,6 +15,7 @@ export default function AppShell() {
         <Outlet />
       </main>
       <BottomNav />
+      <AIChatFAB />
     </MobileContainer>
   )
 }

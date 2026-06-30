@@ -27,6 +27,7 @@ export default function SyncEngine() {
         await clearItems(sentIds)
         queryClient.invalidateQueries({ queryKey: QUERY_KEYS.movements })
         queryClient.invalidateQueries({ queryKey: QUERY_KEYS.tags })
+        queryClient.invalidateQueries({ queryKey: QUERY_KEYS.user })
       } finally {
         isSyncing.current = false
       }
