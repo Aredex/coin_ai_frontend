@@ -5,6 +5,7 @@ import LoginPage from '@/pages/auth/LoginPage'
 import RequireAuth from '@/components/RequireAuth'
 import AppShell from '@/components/layout/AppShell'
 import SyncEngine from '@/features/sync/SyncEngine'
+import { useRecurringLazySync } from '@/features/recurring/useRecurringLazySync'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -18,12 +19,18 @@ const queryClient = new QueryClient({
   },
 })
 
+function RecurringSync() {
+  useRecurringLazySync()
+  return null
+}
+
 export default function App() {
   return (
     <BrowserRouter>
       <QueryClientProvider client={queryClient}>
         <AuthProvider>
           <SyncEngine />
+          <RecurringSync />
           <Routes>
             <Route path="/login" element={<LoginPage />} />
             <Route element={<RequireAuth />}>

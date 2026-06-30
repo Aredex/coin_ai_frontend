@@ -20,7 +20,9 @@ export function buildSyncPayload(actions: SyncAction[]): SyncPayload {
   const collapsed = Array.from(byId.values())
 
   const movements: unknown[] = []
+  const items: unknown[] = []
   const tags: unknown[] = []
+  const item_tags: unknown[] = []
   const recurring_rules: unknown[] = []
 
   for (const action of collapsed) {
@@ -33,6 +35,13 @@ export function buildSyncPayload(actions: SyncAction[]): SyncPayload {
         })
       } else {
         movements.push(action.payload)
+      }
+      // Aplanar items e item_tags embebidos (movimientos recurrentes T6.3)
+      if (action.items) {
+        items.push(...action.items)
+      }
+      if (action.item_tags) {
+        item_tags.push(...action.item_tags)
       }
     } else if (action.type === 'tag') {
       if (action.action === 'delete') {
@@ -51,9 +60,9 @@ export function buildSyncPayload(actions: SyncAction[]): SyncPayload {
 
   return {
     movements,
-    items: [],
+    items,
     tags,
-    item_tags: [],
+    item_tags,
     recurring_rules,
   }
 }

@@ -156,4 +156,120 @@ describe('buildSyncPayload', () => {
     expect(originalPayload).toEqual({ id: 'm1' })
     expect(originalPayload).not.toHaveProperty('deleted_at')
   })
+
+  /**
+   * Phase 6 (T6.3): recurring movements arrive as a single movement action that
+   * carries its `items` and `item_tags` embedded. buildSyncPayload must flatten
+   * those into the top-level `items` / `item_tags` arrays of the wire payload
+   * (previously always emitted as []), while still collapsing actions by id.
+   *
+   * SyncAction is extended with optional `items` / `item_tags` for these cases;
+   * the casts below model that extension before the type change lands.
+   */
+  describe('embedded items and item_tags (recurring movements)', () => {
+    it('flattens a movement action that carries embedded items and item_tags', () => {
+      // Arrange
+      const action = buildAction({
+        id: 'm1',
+        type: 'movement',
+        action: 'upsert',
+        payload: { id: 'm1', is_recurring: true },
+        items: [{ id: 'i1', movement_id: 'm1', name: 'Plan Premium' }],
+        item_tags: [{ item_id: 'i1', tag_id: 't1' }],
+        timestamp: TS_NEW,
+      } as unknown as Partial<SyncAction>)
+
+      // Act
+      const payload = buildSyncPayload([action])
+
+      // Assert
+      expect(payload.movements).toEqual([{ id: 'm1', is_recurring: true }])
+      expect(payload.items).toEqual([{ id: 'i1', movement_id: 'm1', name: 'Plan Premium' }])
+      expect(payload.item_tags).toEqual([{ item_id: 'i1', tag_id: 't1' }])
+    })
+
+    it('aggregates embedded items from several movement actions', () => {
+      // Arrange
+      const first = buildAction({
+        id: 'm1',
+        type: 'movement',
+        payload: { id: 'm1' },
+        items: [{ id: 'i1', movement_id: 'm1' }],
+        item_tags: [{ item_id: 'i1', tag_id: 't1' }],
+        timestamp: TS_NEW,
+      } as unknown as Partial<SyncAction>)
+      const second = buildAction({
+        id: 'm2',
+        type: 'movement',
+        payload: { id: 'm2' },
+        items: [{ id: 'i2', movement_id: 'm2' }],
+        item_tags: [{ item_id: 'i2', tag_id: 't2' }],
+        timestamp: TS_NEW,
+      } as unknown as Partial<SyncAction>)
+
+      // Act
+      const payload = buildSyncPayload([first, second])
+
+      // Assert: both movements' children land in the flattened arrays
+      expect(payload.items).toEqual(
+        expect.arrayContaining([
+          { id: 'i1', movement_id: 'm1' },
+          { id: 'i2', movement_id: 'm2' },
+        ]),
+      )
+      expect(payload.items).toHaveLength(2)
+      expect(payload.item_tags).toEqual(
+        expect.arrayContaining([
+          { item_id: 'i1', tag_id: 't1' },
+          { item_id: 'i2', tag_id: 't2' },
+        ]),
+      )
+      expect(payload.item_tags).toHaveLength(2)
+    })
+
+    it('collapses embedded items by action id, keeping only the newest action', () => {
+      // Arrange: same movement id, older carries a stale item, newer wins via dedup
+      const older = buildAction({
+        id: 'dup',
+        type: 'movement',
+        payload: { id: 'dup', v: 'old' },
+        items: [{ id: 'i-old', movement_id: 'dup' }],
+        item_tags: [{ item_id: 'i-old', tag_id: 't1' }],
+        timestamp: TS_OLD,
+      } as unknown as Partial<SyncAction>)
+      const newer = buildAction({
+        id: 'dup',
+        type: 'movement',
+        payload: { id: 'dup', v: 'new' },
+        items: [{ id: 'i-new', movement_id: 'dup' }],
+        item_tags: [{ item_id: 'i-new', tag_id: 't1' }],
+        timestamp: TS_NEW,
+      } as unknown as Partial<SyncAction>)
+
+      // Act
+      const payload = buildSyncPayload([older, newer])
+
+      // Assert: the stale item/item_tag do not leak through
+      expect(payload.movements).toEqual([{ id: 'dup', v: 'new' }])
+      expect(payload.items).toEqual([{ id: 'i-new', movement_id: 'dup' }])
+      expect(payload.item_tags).toEqual([{ item_id: 'i-new', tag_id: 't1' }])
+    })
+
+    it('still emits empty items and item_tags for a movement without embedded children', () => {
+      // Arrange: a plain movement action (no items) must not break the new flatten path
+      const action = buildAction({
+        id: 'm1',
+        type: 'movement',
+        payload: { id: 'm1' },
+        timestamp: TS_NEW,
+      })
+
+      // Act
+      const payload = buildSyncPayload([action])
+
+      // Assert
+      expect(payload.items).toEqual([])
+      expect(payload.item_tags).toEqual([])
+    })
+  })
 })
