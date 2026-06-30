@@ -3,26 +3,36 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AuthProvider } from '@/features/auth/AuthProvider'
 import LoginPage from '@/pages/auth/LoginPage'
 import RequireAuth from '@/components/RequireAuth'
+import AppShell from '@/components/layout/AppShell'
+import SyncEngine from '@/features/sync/SyncEngine'
 
-const queryClient = new QueryClient()
-
-function DashboardPlaceholder() {
-  return (
-    <div className="max-w-sm mx-auto min-h-screen bg-slate-900 text-white flex items-center justify-center">
-      <p className="text-slate-400">Dashboard — Fase 4</p>
-    </div>
-  )
-}
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 1000 * 60 * 5,
+      gcTime: 1000 * 60 * 60 * 24,
+      retry: 1,
+      refetchOnWindowFocus: false,
+      networkMode: 'offlineFirst',
+    },
+  },
+})
 
 export default function App() {
   return (
     <BrowserRouter>
       <QueryClientProvider client={queryClient}>
         <AuthProvider>
+          <SyncEngine />
           <Routes>
             <Route path="/login" element={<LoginPage />} />
             <Route element={<RequireAuth />}>
-              <Route path="/" element={<DashboardPlaceholder />} />
+              <Route element={<AppShell />}>
+                <Route path="/" element={<div className="p-4 text-slate-400">Dashboard — Fase 5</div>} />
+                <Route path="/add" element={<div className="p-4 text-slate-400">Agregar — Fase 5</div>} />
+                <Route path="/history" element={<div className="p-4 text-slate-400">Historial — Fase 5</div>} />
+                <Route path="/settings" element={<div className="p-4 text-slate-400">Ajustes — Fase 5</div>} />
+              </Route>
             </Route>
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
