@@ -3,7 +3,9 @@ import { z } from 'zod'
 export const movementSchema = z
   .object({
     type: z.enum(['income', 'expense']),
-    totalAmount: z.number().positive('El monto debe ser mayor a 0'),
+    totalAmount: z
+      .number({ error: 'El monto debe ser mayor a 0' })
+      .positive('El monto debe ser mayor a 0'),
     description: z.string().min(1, 'La descripción es requerida'),
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Formato de fecha inválido (YYYY-MM-DD)'),
     tagIds: z.array(z.string()).min(1, 'Selecciona al menos un tag'),

@@ -33,12 +33,20 @@ export function useMovements(params: UseMovementsParams = {}) {
       if (startDate) searchParams.set('startDate', startDate)
       if (endDate) searchParams.set('endDate', endDate)
 
-      const response = await api.get<PaginatedResponse<Movement>>(
-        `/api/movements?${searchParams.toString()}`,
-      )
-      const result = response.data
-      await movementsStore.setItem(storeKey, result)
-      return result
+      try {
+        const response = await api.get<PaginatedResponse<Movement>>(
+          `/api/movements?${searchParams.toString()}`,
+        )
+        const result = response.data
+        await movementsStore.setItem(storeKey, result)
+        return result
+      } catch (error: unknown) {
+        // Backend caído con navigator.onLine === true: cae a la caché local
+        // en vez de propagar el error (misma resiliencia que el caso offline).
+        const cached = await movementsStore.getItem<PaginatedResponse<Movement>>(storeKey)
+        if (cached) return cached
+        throw error
+      }
     },
     staleTime: 5 * 60 * 1000,
     gcTime: 24 * 60 * 60 * 1000,

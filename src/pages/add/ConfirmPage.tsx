@@ -68,8 +68,13 @@ export default function ConfirmPage() {
     setEditableItems(initial)
   }, [receiptData, tags])
 
+  useEffect(() => {
+    if (!receiptData) {
+      void navigate('/add')
+    }
+  }, [receiptData, navigate])
+
   if (!receiptData) {
-    void navigate('/add')
     return null
   }
 

@@ -63,8 +63,11 @@ export function useMutateTags() {
         queryClient.setQueryData(QUERY_KEYS.tags, context.previousData)
       }
     },
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.tags })
+    onSettled: async () => {
+      // D6: esperar la invalidación antes de resolver la mutación (ver
+      // mismo fix en useMutateMovement.ts) — misma condición de carrera
+      // aplicable a presupuestos/tags.
+      await queryClient.invalidateQueries({ queryKey: QUERY_KEYS.tags })
     },
   })
 
@@ -106,8 +109,11 @@ export function useMutateTags() {
         queryClient.setQueryData(QUERY_KEYS.tags, context.previousData)
       }
     },
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.tags })
+    onSettled: async () => {
+      // D6: esperar la invalidación antes de resolver la mutación (ver
+      // mismo fix en useMutateMovement.ts) — misma condición de carrera
+      // aplicable a presupuestos/tags.
+      await queryClient.invalidateQueries({ queryKey: QUERY_KEYS.tags })
     },
   })
 
@@ -160,8 +166,11 @@ export function useMutateTags() {
         queryClient.setQueryData(QUERY_KEYS.tags, context.previousData)
       }
     },
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.tags })
+    onSettled: async () => {
+      // D6: esperar la invalidación antes de resolver la mutación (ver
+      // mismo fix en useMutateMovement.ts) — misma condición de carrera
+      // aplicable a presupuestos/tags.
+      await queryClient.invalidateQueries({ queryKey: QUERY_KEYS.tags })
     },
   })
 

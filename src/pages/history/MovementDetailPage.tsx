@@ -45,22 +45,42 @@ export default function MovementDetailPage() {
 
   const currency = user?.currency ?? 'USD'
 
-  // Search all cached movement pages first (prefix match on QUERY_KEYS.movements).
-  // Falls back to the freshly-fetched first page of 100.
+  // Search all cached movement pages (prefix match on QUERY_KEYS.movements)
+  // for an instant paint while this page's own query is still in flight.
+  // Multiple cached pages can contain the same id (e.g. History's
+  // {page:1,limit:20} and this page's own {page:1,limit:100}) — after an
+  // edit, `invalidateQueries` only refetches *actively observed* queries
+  // (default `refetchType: 'active'`), so a page with no mounted observer
+  // at invalidation time keeps a stale snapshot instead of refetching.
+  // `getQueriesData` has no freshness ordering, so picking the first match
+  // could silently render that stale snapshot — compare `dataUpdatedAt`
+  // and keep the most recently updated candidate instead (QA regression,
+  // Fase 7 reopen).
   const cachedMovement = useMemo(() => {
     const allPages = queryClient.getQueriesData<PaginatedResponse<Movement>>({
       queryKey: QUERY_KEYS.movements,
     })
-    for (const [, page] of allPages) {
+    let best: { movement: Movement; updatedAt: number } | undefined
+    for (const [key, page] of allPages) {
       const found = page?.data.find((m) => m.id === id)
-      if (found) return found
+      if (!found) continue
+      const updatedAt = queryClient.getQueryState(key)?.dataUpdatedAt ?? 0
+      if (!best || updatedAt > best.updatedAt) {
+        best = { movement: found, updatedAt }
+      }
     }
-    return undefined
+    return best?.movement
   }, [queryClient, id])
 
+  // This page's own {page:1,limit:100} query always wins once it resolves:
+  // it's actively observed by this component, so `invalidateQueries` after
+  // an edit always refetches it — unlike `cachedMovement`, which can be
+  // stuck with a stale snapshot from a page that wasn't mounted at
+  // invalidation time. `cachedMovement` is only used before `movementsData`
+  // has loaded (instant paint) or if the id falls outside the 100-item window.
   const movement = useMemo(
-    () => cachedMovement ?? movementsData?.data.find((m) => m.id === id),
-    [cachedMovement, movementsData, id],
+    () => movementsData?.data.find((m) => m.id === id) ?? cachedMovement,
+    [movementsData, cachedMovement, id],
   )
 
   const dedupedTags = useMemo(() => {

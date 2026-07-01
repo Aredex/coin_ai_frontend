@@ -40,6 +40,15 @@ type ItemsPayload = {
  * - If no items were provided, create one synthetic item representing the whole
  *   movement so that tags (which require item_id in the DB) can be attached.
  * - All tagIds are attached to every item (tags are selected at movement level).
+ *
+ * Contract (HIST-11 / D5): the synthetic item is only created when
+ * `data.items` is genuinely empty. Callers editing a movement that used to
+ * be a "gasto rápido" (single item mirroring description/totalAmount) must
+ * NOT pass that placeholder back as an explicit item — otherwise editing
+ * description/totalAmount without touching the items section would desync
+ * the stale item from the movement's own fields. See
+ * `isSyntheticPlaceholderItem` in ManualEntryPage.tsx, which filters it out
+ * before it ever reaches this function.
  */
 function buildItemsPayload(
   data: MovementFormData,
@@ -173,8 +182,12 @@ export function useMutateMovement() {
         queryClient.setQueryData(key, data),
       )
     },
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.movements })
+    onSettled: async () => {
+      // D6: esperar la invalidación (no fire-and-forget) para que el cache
+      // quede fresco antes de que mutateAsync() resuelva y el componente
+      // navegue — evita la condición de carrera que dejaba a Dashboard/
+      // Historial mostrando datos viejos hasta un reload manual.
+      await queryClient.invalidateQueries({ queryKey: QUERY_KEYS.movements })
     },
   })
 
@@ -237,8 +250,12 @@ export function useMutateMovement() {
         queryClient.setQueryData(key, data),
       )
     },
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.movements })
+    onSettled: async () => {
+      // D6: esperar la invalidación (no fire-and-forget) para que el cache
+      // quede fresco antes de que mutateAsync() resuelva y el componente
+      // navegue — evita la condición de carrera que dejaba a Dashboard/
+      // Historial mostrando datos viejos hasta un reload manual.
+      await queryClient.invalidateQueries({ queryKey: QUERY_KEYS.movements })
     },
   })
 
@@ -307,8 +324,12 @@ export function useMutateMovement() {
         queryClient.setQueryData(key, data),
       )
     },
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: QUERY_KEYS.movements })
+    onSettled: async () => {
+      // D6: esperar la invalidación (no fire-and-forget) para que el cache
+      // quede fresco antes de que mutateAsync() resuelva y el componente
+      // navegue — evita la condición de carrera que dejaba a Dashboard/
+      // Historial mostrando datos viejos hasta un reload manual.
+      await queryClient.invalidateQueries({ queryKey: QUERY_KEYS.movements })
     },
   })
 

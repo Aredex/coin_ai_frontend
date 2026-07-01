@@ -4,11 +4,27 @@ import { Search, Plus } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import MovementCard from '@/components/shared/MovementCard'
+import TagBadge from '@/components/shared/TagBadge'
 import { useMovements } from '@/hooks/useMovements'
 import { useUser } from '@/hooks/useUser'
+import { useTags } from '@/hooks/useTags'
 import type { Movement } from '@/types/movement.types'
 
 type TypeFilter = 'all' | 'expense' | 'income'
+type DateFilter = 'all' | 'thisMonth' | 'lastMonth' | 'custom'
+
+function startOfMonth(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth(), 1)
+}
+
+function startOfPreviousMonth(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth() - 1, 1)
+}
+
+function dateStringInRange(dateStr: string, start: Date, endExclusive: Date): boolean {
+  const day = new Date(dateStr.slice(0, 10))
+  return day >= start && day < endExclusive
+}
 
 const DAY_LABELS: Record<number, string> = { 0: 'Domingo', 1: 'Lunes', 2: 'Martes', 3: 'Miércoles', 4: 'Jueves', 5: 'Viernes', 6: 'Sábado' }
 const MONTH_LABELS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
@@ -54,12 +70,27 @@ function groupByDay(movements: Movement[]): Array<{ label: string; dateKey: stri
 export default function HistoryPage() {
   const [search, setSearch] = useState('')
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all')
+  const [selectedTagIds, setSelectedTagIds] = useState<string[]>([])
+  const [dateFilter, setDateFilter] = useState<DateFilter>('all')
+  const [customStart, setCustomStart] = useState('')
+  const [customEnd, setCustomEnd] = useState('')
   const [page, setPage] = useState(1)
   const [accumulatedMovements, setAccumulatedMovements] = useState<Movement[]>([])
   const [hasLoadedMore, setHasLoadedMore] = useState(false)
 
   const { data: user } = useUser()
+  const { data: tags = [] } = useTags()
   const { data: movementsData, isLoading, isFetching } = useMovements({ page, limit: 20 })
+
+  const toggleTagFilter = (tagId: string) => {
+    setSelectedTagIds((prev) =>
+      prev.includes(tagId) ? prev.filter((id) => id !== tagId) : [...prev, tagId],
+    )
+  }
+
+  const toggleDateFilter = (filter: DateFilter) => {
+    setDateFilter((prev) => (prev === filter ? 'all' : filter))
+  }
 
   const currency = user?.currency ?? 'USD'
   const meta = movementsData?.meta
@@ -73,17 +104,43 @@ export default function HistoryPage() {
     return [...accumulatedMovements, ...newOnes]
   }, [movementsData, accumulatedMovements, hasLoadedMore])
 
-  // Filtro local
+  // Filtro local: tipo + tags + fecha + búsqueda se combinan con AND
   const filtered = useMemo(() => {
+    const now = new Date()
+    const thisMonthStart = startOfMonth(now)
+    const nextMonthStart = new Date(now.getFullYear(), now.getMonth() + 1, 1)
+    const lastMonthStart = startOfPreviousMonth(now)
+
     return allLoaded.filter((m) => {
       if (typeFilter !== 'all' && m.type !== typeFilter) return false
+
+      if (selectedTagIds.length > 0) {
+        const movementTagIds = new Set(m.items.flatMap((i) => i.tags.map((t) => t.id)))
+        const hasSelectedTag = selectedTagIds.some((id) => movementTagIds.has(id))
+        if (!hasSelectedTag) return false
+      }
+
+      if (dateFilter === 'thisMonth' && !dateStringInRange(m.date, thisMonthStart, nextMonthStart)) {
+        return false
+      }
+      if (dateFilter === 'lastMonth' && !dateStringInRange(m.date, lastMonthStart, thisMonthStart)) {
+        return false
+      }
+      if (dateFilter === 'custom' && customStart && customEnd) {
+        const start = new Date(customStart)
+        const endExclusive = new Date(customEnd)
+        endExclusive.setDate(endExclusive.getDate() + 1)
+        if (!dateStringInRange(m.date, start, endExclusive)) return false
+      }
+
       if (search.trim()) {
         const q = search.toLowerCase()
-        return (m.description ?? '').toLowerCase().includes(q)
+        if (!(m.description ?? '').toLowerCase().includes(q)) return false
       }
+
       return true
     })
-  }, [allLoaded, typeFilter, search])
+  }, [allLoaded, typeFilter, search, selectedTagIds, dateFilter, customStart, customEnd])
 
   const grouped = useMemo(() => groupByDay(filtered), [filtered])
 
@@ -115,7 +172,7 @@ export default function HistoryPage() {
         />
       </div>
 
-      {/* Chips de filtro */}
+      {/* Chips de filtro por tipo */}
       <div className="flex gap-2" role="group" aria-label="Filtrar por tipo">
         {(['all', 'expense', 'income'] as const).map((f) => (
           <button
@@ -133,6 +190,65 @@ export default function HistoryPage() {
           </button>
         ))}
       </div>
+
+      {/* Chips de filtro por fecha */}
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Filtrar por fecha">
+        {(
+          [
+            { key: 'thisMonth', label: 'Este mes' },
+            { key: 'lastMonth', label: 'Mes anterior' },
+            { key: 'custom', label: 'Custom' },
+          ] as const
+        ).map(({ key, label }) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => toggleDateFilter(key)}
+            aria-pressed={dateFilter === key}
+            className={`px-4 py-1.5 rounded-full text-sm font-medium transition-all ${
+              dateFilter === key
+                ? 'bg-primary text-primary-foreground'
+                : 'bg-slate-800 text-slate-400 hover:text-white'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {dateFilter === 'custom' && (
+        <div className="flex gap-2">
+          <Input
+            type="date"
+            aria-label="Fecha desde"
+            value={customStart}
+            onChange={(e) => setCustomStart(e.target.value)}
+            className="bg-slate-800 border-slate-700 text-white"
+          />
+          <Input
+            type="date"
+            aria-label="Fecha hasta"
+            value={customEnd}
+            onChange={(e) => setCustomEnd(e.target.value)}
+            className="bg-slate-800 border-slate-700 text-white"
+          />
+        </div>
+      )}
+
+      {/* Chips de filtro por tag */}
+      {tags.length > 0 && (
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Filtrar por categoría">
+          {tags.map((tag) => (
+            <TagBadge
+              key={tag.id}
+              tag={tag}
+              selected={selectedTagIds.includes(tag.id)}
+              size="sm"
+              onClick={() => toggleTagFilter(tag.id)}
+            />
+          ))}
+        </div>
+      )}
 
       {/* Loading inicial */}
       {isLoading && (

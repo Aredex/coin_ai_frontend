@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { useForm, useFieldArray } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -16,6 +16,7 @@ import {
 } from '@/components/ui/select'
 import TagBadge from '@/components/shared/TagBadge'
 import LoadingSpinner from '@/components/shared/LoadingSpinner'
+import CreateTagDialog from '@/components/shared/CreateTagDialog'
 import { useTags } from '@/hooks/useTags'
 import { useUser } from '@/hooks/useUser'
 import { useMutateMovement } from '@/hooks/useMutateMovement'
@@ -23,8 +24,24 @@ import { movementSchema } from '@/schemas/movement.schema'
 import { recurringStore } from '@/lib/storage'
 import type { MovementFormData } from '@/schemas/movement.schema'
 import type { Movement } from '@/types/movement.types'
+import type { Tag } from '@/types/tag.types'
 
 const RECURRING_RULES_KEY = 'rules'
+
+// Single source of truth for frequency options: feeds both the SelectItem
+// list and the `items` prop passed to <Select>. Base UI's <SelectValue>
+// only resolves the trigger label from `items` (a value/label record) —
+// without it, the trigger falls back to the raw stored value ("weekly")
+// instead of the translated label ("Semanal").
+const FREQUENCY_OPTIONS: Array<{ value: 'daily' | 'weekly' | 'monthly'; label: string }> = [
+  { value: 'daily', label: 'Diario' },
+  { value: 'weekly', label: 'Semanal' },
+  { value: 'monthly', label: 'Mensual' },
+]
+
+const FREQUENCY_LABELS: Record<'daily' | 'weekly' | 'monthly', string> = Object.fromEntries(
+  FREQUENCY_OPTIONS.map(({ value, label }) => [value, label]),
+) as Record<'daily' | 'weekly' | 'monthly', string>
 
 // Matches the format read by RecurringPage and buildRecurringMovements
 interface StoredRecurringRule {
@@ -55,7 +72,7 @@ function calculateNextDate(frequency: 'daily' | 'weekly' | 'monthly'): string {
 }
 
 // Extend schema to include items
-const manualSchema = movementSchema.extend({
+const manualSchema = movementSchema.safeExtend({
   items: z
     .array(
       z.object({
@@ -82,6 +99,26 @@ function todayDateString(): string {
   return `${yyyy}-${mm}-${dd}`
 }
 
+/**
+ * A movement's single item is indistinguishable from the synthetic
+ * placeholder created by buildItemsPayload() for "gasto rápido" entries
+ * (no user-authored item detail — the item only exists so ItemTag has an
+ * item_id to attach tags to). Loading it back into the items form section
+ * would let the user edit description/totalAmount without the mirrored
+ * item staying in sync, and would falsely mark the movement as "having
+ * items". Detect that case so it's excluded from defaultValues.items and
+ * a fresh synthetic item is regenerated on save instead (HIST-11 / D5).
+ */
+function isSyntheticPlaceholderItem(movement: Movement): boolean {
+  if (movement.items.length !== 1) return false
+  const [item] = movement.items
+  return (
+    item.name === movement.description &&
+    item.price === movement.totalAmount &&
+    item.quantity === 1
+  )
+}
+
 export default function ManualEntryPage() {
   const navigate = useNavigate()
   const location = useLocation()
@@ -103,10 +140,23 @@ export default function ManualEntryPage() {
     ? existingMovement.items.flatMap((i) => i.tags.map((t) => t.id))
     : []
 
+  const hasRealItems = existingMovement
+    ? !isSyntheticPlaceholderItem(existingMovement)
+    : false
+
+  const initialItems =
+    existingMovement && hasRealItems
+      ? existingMovement.items.map((item) => ({
+          name: item.name,
+          price: item.price,
+          quantity: item.quantity,
+        }))
+      : []
+
   const [selectedTagIds, setSelectedTagIds] = useState<string[]>(
     Array.from(new Set(initialTagIds)),
   )
-  const [showItems, setShowItems] = useState(false)
+  const [showItems, setShowItems] = useState(hasRealItems)
 
   const {
     register,
@@ -127,7 +177,7 @@ export default function ManualEntryPage() {
       tagIds: initialTagIds,
       isRecurring: existingMovement?.isRecurring ?? false,
       frequency: undefined,
-      items: [],
+      items: initialItems,
     },
   })
 
@@ -140,10 +190,48 @@ export default function ManualEntryPage() {
   const isRecurring = watch('isRecurring')
   const isSaving = isCreating || isUpdating
 
+  // Preload recurring frequency when editing (HIST-11 relacionado). Movement
+  // itself doesn't store `frequency` (no FK to RecurringRule in the schema),
+  // so it's matched, best-effort, against the locally stored recurring rule
+  // that generated it via type + description + total_amount.
+  useEffect(() => {
+    if (!existingMovement?.isRecurring) return
+
+    let cancelled = false
+    void (async () => {
+      const storedRules =
+        (await recurringStore.getItem<StoredRecurringRule[]>(RECURRING_RULES_KEY)) ?? []
+      const match = storedRules.find(
+        (rule) =>
+          rule.deletedAt === null &&
+          rule.movementTemplate.type === existingMovement.type &&
+          rule.movementTemplate.description === existingMovement.description &&
+          rule.movementTemplate.total_amount === existingMovement.totalAmount,
+      )
+      if (match && !cancelled) {
+        setValue('frequency', match.frequency as 'daily' | 'weekly' | 'monthly', {
+          shouldValidate: true,
+        })
+      }
+    })()
+
+    return () => {
+      cancelled = true
+    }
+    // existingMovement es estable por render (viene de location.state)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [existingMovement?.id])
+
   const toggleTag = (tagId: string) => {
     const next = selectedTagIds.includes(tagId)
       ? selectedTagIds.filter((id) => id !== tagId)
       : [...selectedTagIds, tagId]
+    setSelectedTagIds(next)
+    setValue('tagIds', next, { shouldValidate: true })
+  }
+
+  const handleTagCreated = (tag: Tag) => {
+    const next = [...selectedTagIds, tag.id]
     setSelectedTagIds(next)
     setValue('tagIds', next, { shouldValidate: true })
   }
@@ -282,7 +370,7 @@ export default function ManualEntryPage() {
         <div>
           <Input
             type="text"
-            placeholder="Descripción (opcional)"
+            placeholder="Descripción"
             aria-label="Descripción"
             className="bg-slate-800 border-slate-700 text-white placeholder:text-slate-500"
             {...register('description')}
@@ -319,6 +407,7 @@ export default function ManualEntryPage() {
                 onClick={() => toggleTag(tag.id)}
               />
             ))}
+            <CreateTagDialog onCreated={handleTagCreated} />
           </div>
           {errors.tagIds && (
             <p role="alert" className="mt-1.5 text-sm text-red-400">{errors.tagIds.message}</p>
@@ -348,6 +437,20 @@ export default function ManualEntryPage() {
         {isRecurring && (
           <div>
             <Select
+              items={FREQUENCY_LABELS}
+              // Base UI's Select decides controlled-vs-uncontrolled on its
+              // *first* render based on whether `value` is `undefined`
+              // (see useControlled: `isControlled = value !== undefined`,
+              // fixed for the component's lifetime via a ref). When editing
+              // a recurring movement, `watch('frequency')` starts as
+              // `undefined` and the async preload effect only calls
+              // `setValue('frequency', ...)` after mount — by then the
+              // Select has already locked itself as uncontrolled and
+              // silently ignores the new value. Falling back to `null`
+              // (a defined, non-undefined value) keeps it controlled from
+              // the very first render, so the later programmatic update
+              // is applied instead of dropped (QA regression, Fase 7 reopen).
+              value={watch('frequency') ?? null}
               onValueChange={(val) =>
                 setValue('frequency', val as 'daily' | 'weekly' | 'monthly', { shouldValidate: true })
               }
@@ -359,9 +462,11 @@ export default function ManualEntryPage() {
                 <SelectValue placeholder="Selecciona frecuencia" />
               </SelectTrigger>
               <SelectContent className="bg-slate-800 border-slate-700 text-white">
-                <SelectItem value="daily">Diario</SelectItem>
-                <SelectItem value="weekly">Semanal</SelectItem>
-                <SelectItem value="monthly">Mensual</SelectItem>
+                {FREQUENCY_OPTIONS.map(({ value, label }) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
             {errors.frequency && (
@@ -390,26 +495,48 @@ export default function ManualEntryPage() {
                     <Input
                       placeholder="Nombre del ítem"
                       aria-label={`Nombre ítem ${index + 1}`}
+                      aria-invalid={errors.items?.[index]?.name ? 'true' : 'false'}
                       className="bg-slate-700 border-slate-600 text-white placeholder:text-slate-500 h-8 text-sm"
                       {...register(`items.${index}.name`)}
                     />
+                    {errors.items?.[index]?.name && (
+                      <p role="alert" className="text-xs text-red-400">
+                        {errors.items[index]?.name?.message}
+                      </p>
+                    )}
                     <div className="flex gap-2">
-                      <Input
-                        type="number"
-                        step="0.01"
-                        placeholder="Precio"
-                        aria-label={`Precio ítem ${index + 1}`}
-                        className="bg-slate-700 border-slate-600 text-white placeholder:text-slate-500 h-8 text-sm"
-                        {...register(`items.${index}.price`, { valueAsNumber: true })}
-                      />
-                      <Input
-                        type="number"
-                        min="1"
-                        placeholder="Cant."
-                        aria-label={`Cantidad ítem ${index + 1}`}
-                        className="w-20 bg-slate-700 border-slate-600 text-white placeholder:text-slate-500 h-8 text-sm"
-                        {...register(`items.${index}.quantity`, { valueAsNumber: true })}
-                      />
+                      <div className="flex-1">
+                        <Input
+                          type="number"
+                          step="0.01"
+                          placeholder="Precio"
+                          aria-label={`Precio ítem ${index + 1}`}
+                          aria-invalid={errors.items?.[index]?.price ? 'true' : 'false'}
+                          className="bg-slate-700 border-slate-600 text-white placeholder:text-slate-500 h-8 text-sm"
+                          {...register(`items.${index}.price`, { valueAsNumber: true })}
+                        />
+                        {errors.items?.[index]?.price && (
+                          <p role="alert" className="mt-1 text-xs text-red-400">
+                            {errors.items[index]?.price?.message}
+                          </p>
+                        )}
+                      </div>
+                      <div className="w-20">
+                        <Input
+                          type="number"
+                          min="1"
+                          placeholder="Cant."
+                          aria-label={`Cantidad ítem ${index + 1}`}
+                          aria-invalid={errors.items?.[index]?.quantity ? 'true' : 'false'}
+                          className="w-20 bg-slate-700 border-slate-600 text-white placeholder:text-slate-500 h-8 text-sm"
+                          {...register(`items.${index}.quantity`, { valueAsNumber: true })}
+                        />
+                        {errors.items?.[index]?.quantity && (
+                          <p role="alert" className="mt-1 text-xs text-red-400">
+                            {errors.items[index]?.quantity?.message}
+                          </p>
+                        )}
+                      </div>
                     </div>
                   </div>
                   <button

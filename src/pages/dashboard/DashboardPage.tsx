@@ -10,6 +10,7 @@ import TagBadge from '@/components/shared/TagBadge'
 import { useUser } from '@/hooks/useUser'
 import { useTags } from '@/hooks/useTags'
 import { useMovements } from '@/hooks/useMovements'
+import { getRecentMovements } from './getRecentMovements'
 import type { Movement } from '@/types/movement.types'
 import type { Tag } from '@/types/tag.types'
 
@@ -79,10 +80,7 @@ export default function DashboardPage() {
     [allMovements, currentYear, currentMonth],
   )
 
-  const recentMovements = useMemo(
-    () => [...monthMovements].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).slice(0, 5),
-    [monthMovements],
-  )
+  const recentMovements = useMemo(() => getRecentMovements(monthMovements, 5), [monthMovements])
 
   const totalSpent = useMemo(
     () => monthMovements.filter((m) => m.type === 'expense').reduce((s, m) => s + m.totalAmount, 0),
@@ -198,6 +196,7 @@ export default function DashboardPage() {
                   <Progress
                     value={budgetPercent}
                     className="h-2 bg-slate-700"
+                    indicatorClassName={getProgressColor(budgetPercent)}
                     aria-label={`${Math.round(budgetPercent)}% del presupuesto usado`}
                   />
                   <p className={`mt-1.5 text-xs ${budgetPercent >= 90 ? 'text-red-400' : budgetPercent >= 70 ? 'text-yellow-400' : 'text-emerald-400'}`}>

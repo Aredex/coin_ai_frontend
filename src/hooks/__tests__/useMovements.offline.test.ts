@@ -115,4 +115,35 @@ describe('useMovements (offline-first)', () => {
     expect(storeSetItemMock).toHaveBeenCalledTimes(1)
     expect(result.current.data).toEqual(cachedResponse)
   })
+
+  it('falls back to movementsStore when online but the request fails (backend down)', async () => {
+    // navigator.onLine === true, pero el backend está caído (SESS-02): el fetch
+    // real rechaza y debe caer a la caché local en vez de propagar el error.
+    setNavigatorOnLine(true)
+    getMock.mockRejectedValue(new Error('Network Error'))
+    storeGetItemMock.mockResolvedValue(cachedResponse)
+    const { wrapper } = createWrapper()
+
+    const { result } = renderHook(() => useMovements(), { wrapper })
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+
+    expect(getMock).toHaveBeenCalledTimes(1)
+    expect(storeGetItemMock).toHaveBeenCalledTimes(1)
+    expect(result.current.data).toEqual(cachedResponse)
+  })
+
+  it('propagates the error when online, the request fails, and there is no cache', async () => {
+    setNavigatorOnLine(true)
+    getMock.mockRejectedValue(new Error('Network Error'))
+    storeGetItemMock.mockResolvedValue(null)
+    const { wrapper } = createWrapper()
+
+    const { result } = renderHook(() => useMovements(), { wrapper })
+
+    await waitFor(() => expect(result.current.isError).toBe(true))
+
+    expect(getMock).toHaveBeenCalledTimes(1)
+    expect(storeGetItemMock).toHaveBeenCalledTimes(1)
+  })
 })
