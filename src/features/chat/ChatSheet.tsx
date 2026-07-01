@@ -54,7 +54,13 @@ export default function ChatSheet({ open, onOpenChange }: ChatSheetProps) {
       <SheetContent
         side="bottom"
         showCloseButton={true}
-        className="h-[75vh] flex flex-col bg-slate-900 border-slate-800 px-0 gap-0 rounded-t-2xl"
+        // `data-[side=bottom]:h-[75vh]` (en vez de `h-[75vh]` plano) usa el
+        // mismo modificador que `data-[side=bottom]:h-auto` de SheetContent
+        // (ui/sheet.tsx). Al compartir variante y grupo de clase ("height"),
+        // tailwind-merge (`cn`) sí detecta el conflicto y descarta el
+        // `h-auto` de la base, dejando ganar el 75vh sin depender del orden
+        // en que Tailwind emite las reglas en el CSS final (T9.11/CHAT-01).
+        className="data-[side=bottom]:h-[75vh] flex flex-col bg-slate-900 border-slate-800 px-0 gap-0 rounded-t-2xl"
       >
         <SheetHeader className="px-4 pt-4 pb-3 border-b border-slate-800">
           <SheetTitle className="text-white text-base font-semibold">

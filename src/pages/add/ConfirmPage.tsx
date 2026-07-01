@@ -8,6 +8,15 @@ import TagBadge from '@/components/shared/TagBadge'
 import { useTags } from '@/hooks/useTags'
 import { useUser } from '@/hooks/useUser'
 import { useMutateMovement } from '@/hooks/useMutateMovement'
+import type { Tag } from '@/types/tag.types'
+
+// T9.9: referencia module-level estable. Un fallback `= []` inline crea un
+// array nuevo en cada render mientras `data` está `undefined` (ventana de
+// carga inicial de useTags()); al ser distinto por referencia en cada
+// render, el useEffect que depende de `tags` se reejecuta indefinidamente
+// ("Maximum update depth exceeded"). Esta constante nunca cambia de
+// identidad, así que el efecto solo reacciona a cambios reales de `tags`.
+const EMPTY_TAGS: Tag[] = []
 
 interface ReceiptItem {
   name: string
@@ -40,7 +49,7 @@ export default function ConfirmPage() {
   const location = useLocation()
   const receiptData = (location.state as { receiptData?: ReceiptData } | null)?.receiptData
 
-  const { data: tags = [] } = useTags()
+  const { data: tags = EMPTY_TAGS } = useTags()
   const { data: user } = useUser()
   const { createMovement, isCreating } = useMutateMovement()
 

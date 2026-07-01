@@ -20,6 +20,17 @@ function formatRelativeDate(dateStr: string): string {
 
   if (diffDays === 0) return 'Hoy'
   if (diffDays === 1) return 'Ayer'
+  if (diffDays === -1) return 'Mañana'
+
+  // T9.7: fechas futuras (diffDays < 0) muestran texto relativo positivo en
+  // vez de caer en `Hace ${diffDays} días` con un número negativo sin sentido.
+  if (diffDays < 0) {
+    const daysAhead = -diffDays
+    if (daysAhead < 7) return `En ${daysAhead} días`
+    const monthsAhead = Math.max(1, Math.round(daysAhead / 30))
+    return `En ${monthsAhead} ${monthsAhead === 1 ? 'mes' : 'meses'}`
+  }
+
   if (diffDays < 7) return `Hace ${diffDays} días`
 
   return date.toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' })

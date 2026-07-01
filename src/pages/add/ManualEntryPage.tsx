@@ -25,6 +25,7 @@ import { recurringStore } from '@/lib/storage'
 import type { MovementFormData } from '@/schemas/movement.schema'
 import type { Movement } from '@/types/movement.types'
 import type { Tag } from '@/types/tag.types'
+import type { RecurringRuleWirePayload } from '@/hooks/useMutateMovement'
 
 const RECURRING_RULES_KEY = 'rules'
 
@@ -69,6 +70,71 @@ function calculateNextDate(frequency: 'daily' | 'weekly' | 'monthly'): string {
   else if (frequency === 'weekly') next.setDate(next.getDate() + 7)
   else next.setMonth(next.getMonth() + 1)
   return next.toISOString().slice(0, 10)
+}
+
+type RecurringTemplateItem = { name: string; price: number; quantity: number; tags: string[] }
+
+/**
+ * Builds the `movement_template.items` shared by both the wire-format
+ * RecurringRule payload (sent to the backend) and the local `StoredRecurringRule`
+ * (persisted to `recurringStore`) — extracted so both call sites stay in sync
+ * and the mapping is unit-testable without driving the full form UI.
+ */
+export function buildRecurringTemplateItems(
+  data: Pick<ManualFormData, 'items' | 'description' | 'totalAmount'>,
+  tagIds: string[],
+): RecurringTemplateItem[] {
+  const rawItems = data.items ?? []
+  if (rawItems.length > 0) {
+    return rawItems.map((item) => ({
+      name: item.name,
+      price: item.price,
+      quantity: item.quantity,
+      tags: tagIds,
+    }))
+  }
+  return [
+    {
+      name: data.description,
+      price: data.totalAmount,
+      quantity: 1,
+      tags: tagIds,
+    },
+  ]
+}
+
+/**
+ * Builds the wire-format (snake_case) RecurringRule payload — shape of the
+ * backend's `RecurringRuleSyncDto` — for a newly created recurring movement.
+ *
+ * Bug fix: this used to have no equivalent at all — the rule was only ever
+ * written to local `recurringStore`, never sent to `/api/sync`. Passed to
+ * `createMovement` so it's encoladas/enviada en el mismo batch que el
+ * movimiento (ver `useMutateMovement.createMovement`).
+ */
+export function buildRecurringRuleWirePayload(params: {
+  id: string
+  type: 'income' | 'expense'
+  description: string
+  totalAmount: number
+  frequency: 'daily' | 'weekly' | 'monthly'
+  templateItems: RecurringTemplateItem[]
+  nextExecutionDate: string
+  updatedAt: string
+}): RecurringRuleWirePayload {
+  return {
+    id: params.id,
+    movement_template: {
+      type: params.type,
+      description: params.description,
+      total_amount: params.totalAmount,
+      items: params.templateItems,
+    },
+    frequency: params.frequency,
+    execution_type: 'auto',
+    next_execution_date: params.nextExecutionDate,
+    updated_at: params.updatedAt,
+  }
 }
 
 // Extend schema to include items
@@ -190,10 +256,20 @@ export default function ManualEntryPage() {
   const isRecurring = watch('isRecurring')
   const isSaving = isCreating || isUpdating
 
-  // Preload recurring frequency when editing (HIST-11 relacionado). Movement
-  // itself doesn't store `frequency` (no FK to RecurringRule in the schema),
-  // so it's matched, best-effort, against the locally stored recurring rule
-  // that generated it via type + description + total_amount.
+  // Preload recurring frequency when editing (HIST-11 relacionado). T9.10:
+  // el lookup preferido es directo por la FK `recurringRuleId` del
+  // movimiento en vez de un match best-effort por type + description +
+  // total_amount — así editar la descripción (o el monto) de un movimiento
+  // recurrente ya no rompe el match y vacía el selector de frecuencia al
+  // reabrir "Editar".
+  //
+  // Bug fix: movimientos recurrentes creados ANTES de que existiera el
+  // campo `recurringRuleId` (o cacheados por el cron sin esa FK) no tienen
+  // forma de matchear por id — sin fallback, el selector de frecuencia
+  // quedaba vacío para todo dato legacy. Se reintroduce el match viejo por
+  // type + description + total_amount, pero solo como último recurso
+  // cuando no hay `recurringRuleId` (nunca reemplaza al match por id, que
+  // sigue siendo preferido y más preciso).
   useEffect(() => {
     if (!existingMovement?.isRecurring) return
 
@@ -201,13 +277,17 @@ export default function ManualEntryPage() {
     void (async () => {
       const storedRules =
         (await recurringStore.getItem<StoredRecurringRule[]>(RECURRING_RULES_KEY)) ?? []
-      const match = storedRules.find(
-        (rule) =>
-          rule.deletedAt === null &&
-          rule.movementTemplate.type === existingMovement.type &&
-          rule.movementTemplate.description === existingMovement.description &&
-          rule.movementTemplate.total_amount === existingMovement.totalAmount,
-      )
+      const activeRules = storedRules.filter((rule) => rule.deletedAt === null)
+
+      const match = existingMovement.recurringRuleId
+        ? activeRules.find((rule) => rule.id === existingMovement.recurringRuleId)
+        : activeRules.find(
+            (rule) =>
+              rule.movementTemplate.type === existingMovement.type &&
+              rule.movementTemplate.description === existingMovement.description &&
+              rule.movementTemplate.total_amount === existingMovement.totalAmount,
+          )
+
       if (match && !cancelled) {
         setValue('frequency', match.frequency as 'daily' | 'weekly' | 'monthly', {
           shouldValidate: true,
@@ -237,54 +317,83 @@ export default function ManualEntryPage() {
   }
 
   const onSubmit = async (data: ManualFormData) => {
+    // T9.10: al crear un movimiento recurrente nuevo se genera el
+    // `recurringRuleId` acá mismo, para que el mismo id sea tanto la FK del
+    // movimiento como el id de la regla persistida en recurringStore más
+    // abajo — así el lookup de precarga (efecto de arriba) puede matchear
+    // por id en vez de por description/total_amount.
+    const isNewRecurring = !existingMovement && data.isRecurring && Boolean(data.frequency)
+    const newRecurringRuleId = isNewRecurring ? uuidv4() : null
+    // Bug fix: no coaccionar `existingMovement.recurringRuleId` a `null` acá.
+    // Si viene `undefined` (movimiento cacheado sin la FK, ej. generado por
+    // el cron) hay que preservarlo como `undefined` para que el guard de
+    // useMutateMovement.updateMutation (`data.recurringRuleId !== undefined`)
+    // omita la key del payload y el backend no borre la FK real. Solo se
+    // manda `null` explícito cuando el usuario realmente destildó "Es
+    // recurrente" en un movimiento que antes lo era.
+    const isUnsettingRecurring = Boolean(existingMovement?.isRecurring) && !data.isRecurring
+    const recurringRuleId = existingMovement
+      ? isUnsettingRecurring
+        ? null
+        : existingMovement.recurringRuleId
+      : newRecurringRuleId
+
     const formData: MovementFormData = {
       ...data,
       tagIds: selectedTagIds,
+      recurringRuleId,
     }
 
     if (existingMovement) {
       await updateMovement({ id: existingMovement.id, data: formData })
+    } else if (isNewRecurring && data.frequency && newRecurringRuleId) {
+      const templateItems = buildRecurringTemplateItems(data, selectedTagIds)
+      const nextExecutionDate = calculateNextDate(data.frequency)
+      const nowIso = new Date().toISOString()
+
+      // Bug fix: la RecurringRule antes solo se guardaba en `recurringStore`
+      // (IndexedDB local) — nunca se encolaba/enviaba hacia el backend, así
+      // que el cron server-side jamás llegaba a materializar las próximas
+      // ocurrencias en otro dispositivo (o tras reinstalar). Ahora se pasa
+      // el wire payload (snake_case, shape de RecurringRuleSyncDto) a
+      // `createMovement`, que la encola/envía en el mismo batch de sync que
+      // el movimiento (ver useMutateMovement.createMovement).
+      const recurringRuleWire = buildRecurringRuleWirePayload({
+        id: newRecurringRuleId,
+        type: data.type,
+        description: data.description,
+        totalAmount: data.totalAmount,
+        frequency: data.frequency,
+        templateItems,
+        nextExecutionDate,
+        updatedAt: nowIso,
+      })
+
+      await createMovement(formData, recurringRuleWire)
+
+      // Se conserva la escritura local: RecurringPage lista las reglas desde
+      // `recurringStore`, y el preload de frecuencia (efecto de arriba) y el
+      // lazy-sync también leen de ahí — el envío al backend (arriba) no
+      // reemplaza esta copia local, la complementa.
+      const rule: StoredRecurringRule = {
+        id: newRecurringRuleId,
+        executionType: 'auto',
+        frequency: data.frequency,
+        nextExecutionDate,
+        deletedAt: null,
+        movementTemplate: {
+          type: data.type,
+          description: data.description,
+          total_amount: data.totalAmount,
+          items: templateItems,
+        },
+      }
+
+      const existingRules =
+        (await recurringStore.getItem<StoredRecurringRule[]>(RECURRING_RULES_KEY)) ?? []
+      await recurringStore.setItem(RECURRING_RULES_KEY, [...existingRules, rule])
     } else {
       await createMovement(formData)
-
-      // Persist recurring rule so RecurringPage and lazy-sync can generate future occurrences
-      if (data.isRecurring && data.frequency) {
-        const rawItems = data.items ?? []
-        const templateItems =
-          rawItems.length > 0
-            ? rawItems.map((item) => ({
-                name: item.name,
-                price: item.price,
-                quantity: item.quantity,
-                tags: selectedTagIds,
-              }))
-            : [
-                {
-                  name: data.description,
-                  price: data.totalAmount,
-                  quantity: 1,
-                  tags: selectedTagIds,
-                },
-              ]
-
-        const rule: StoredRecurringRule = {
-          id: uuidv4(),
-          executionType: 'auto',
-          frequency: data.frequency,
-          nextExecutionDate: calculateNextDate(data.frequency),
-          deletedAt: null,
-          movementTemplate: {
-            type: data.type,
-            description: data.description,
-            total_amount: data.totalAmount,
-            items: templateItems,
-          },
-        }
-
-        const existingRules =
-          (await recurringStore.getItem<StoredRecurringRule[]>(RECURRING_RULES_KEY)) ?? []
-        await recurringStore.setItem(RECURRING_RULES_KEY, [...existingRules, rule])
-      }
     }
 
     void navigate('/')

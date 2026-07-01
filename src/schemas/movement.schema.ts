@@ -11,6 +11,9 @@ export const movementSchema = z
     tagIds: z.array(z.string()).min(1, 'Selecciona al menos un tag'),
     isRecurring: z.boolean(),
     frequency: z.enum(['daily', 'weekly', 'monthly']).optional(),
+    // FK to the RecurringRule that owns this movement (T9.10). Not user-editable
+    // via the form UI — ManualEntryPage computes/carries it at submit time.
+    recurringRuleId: z.string().nullable().optional(),
     items: z
       .array(
         z.object({

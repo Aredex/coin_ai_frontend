@@ -82,10 +82,18 @@ export default function LoginPage() {
   }
 
   const handleGoogleSignIn = async () => {
-    await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: { redirectTo: window.location.origin },
-    })
+    setAuthError(null)
+    try {
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo: window.location.origin },
+      })
+      if (error) {
+        setAuthError(error.message)
+      }
+    } catch {
+      setAuthError('No se pudo iniciar sesión con Google. Intenta de nuevo.')
+    }
   }
 
   const toggleMode = () => {

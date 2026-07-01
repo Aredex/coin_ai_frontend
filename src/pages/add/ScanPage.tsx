@@ -26,6 +26,7 @@ export default function ScanPage() {
 
     if (!ACCEPTED_MIME.includes(selected.type)) {
       setErrorMessage('Formato no soportado. Usa PNG, JPG, WEBP o PDF.')
+      setScanState('error')
       return
     }
 

@@ -58,8 +58,23 @@ export default function CreateTagDialog({ onCreated }: CreateTagDialogProps) {
 
   const selectedIcon = watch('icon')
 
+  // Blur del elemento con foco antes de cerrar (T9.8): @base-ui/react/dialog
+  // remueve el aria-hidden del árbol externo recién al terminar la animación
+  // de salida, pero el foco puede volver al trigger antes de eso. Si el foco
+  // queda momentáneamente dentro de un ancestro con aria-hidden="true", el
+  // navegador emite el warning de accesibilidad. Quitar el foco explícitamente
+  // antes de disparar el cierre evita esa ventana de carrera sin tocar el
+  // wrapper compartido `components/ui/dialog.tsx`.
+  const blurActiveElement = () => {
+    const activeElement = document.activeElement
+    if (activeElement instanceof HTMLElement) {
+      activeElement.blur()
+    }
+  }
+
   const onSubmit = async (data: TagFormData) => {
     const tag = await createTag(data)
+    blurActiveElement()
     reset({ name: '', icon: ICON_OPTIONS[0], categoryBudget: 0 })
     setOpen(false)
     onCreated?.(tag)
@@ -69,8 +84,11 @@ export default function CreateTagDialog({ onCreated }: CreateTagDialogProps) {
     <Dialog
       open={open}
       onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          blurActiveElement()
+          reset({ name: '', icon: ICON_OPTIONS[0], categoryBudget: 0 })
+        }
         setOpen(nextOpen)
-        if (!nextOpen) reset({ name: '', icon: ICON_OPTIONS[0], categoryBudget: 0 })
       }}
     >
       <DialogTrigger
@@ -94,6 +112,17 @@ export default function CreateTagDialog({ onCreated }: CreateTagDialogProps) {
         <form
           id="create-tag-form"
           onSubmit={(e) => {
+            // Bug fix: aunque <DialogContent> se renderiza en un portal (DOM
+            // fuera del <form> "Nuevo movimiento" de ManualEntryPage), React
+            // propaga los eventos sintéticos según el árbol de React, no el
+            // árbol del DOM — un 'submit' disparado acá seguía burbujeando
+            // hasta el onSubmit del formulario padre (React docs: "an event
+            // fired from inside a portal will propagate to ancestors in the
+            // containing React tree, even if those elements are not
+            // ancestors in the DOM tree"). Sin stopPropagation, guardar una
+            // categoría nueva disparaba también la validación de "Nuevo
+            // movimiento" (Monto/Descripción vacíos).
+            e.stopPropagation()
             void handleSubmit(onSubmit)(e)
           }}
           noValidate

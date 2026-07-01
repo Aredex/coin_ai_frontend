@@ -50,6 +50,11 @@ const movementsStoreMock = {
     movementsData.delete(key)
     return Promise.resolve()
   }),
+  // T9.6: mergeMovementIntoPagedCache lee las claves del store para fusionar
+  // el movimiento en las páginas cacheadas (`movements_page_*`). Este suite
+  // nunca precarga páginas, así que siempre resuelve vacío — el merge se
+  // convierte en un no-op, preservando el comportamiento ya cubierto acá.
+  keys: jest.fn(() => Promise.resolve(Array.from(movementsData.keys()))),
 }
 
 const postMock = jest.fn()

@@ -19,6 +19,10 @@ export interface Movement {
   totalAmount: number
   date: string
   isRecurring: boolean
+  // FK to the RecurringRule that owns/generated this movement (T9.10).
+  // Optional for backward compatibility with movements cached locally
+  // before this field existed.
+  recurringRuleId?: string | null
   updatedAt: string
   items: Item[]
 }
